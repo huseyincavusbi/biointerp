@@ -30,6 +30,12 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--shard", type=int, default=None, help="override the assay shard")
     p.add_argument("--n-mutations", type=int, default=None, help="override dataset default")
     p.add_argument("--model-key", default=None, help="conf/model key (defaults to config)")
+    p.add_argument(
+        "--scoring-mode",
+        choices=("legacy", "grouped"),
+        default="legacy",
+        help="grouped scores all substitutions at a masked position in one forward",
+    )
     p.add_argument("--top-k", type=int, default=25)
     p.add_argument("--test-frac", type=float, default=0.3)
     p.add_argument("--batch-size", type=int, default=16)
@@ -103,6 +109,7 @@ def write_summary(
         "dataset": dataset.name,
         "dataset_repo": dataset.repo,
         "model": model_key,
+        "scoring_mode": args.scoring_mode,
         "top_k": args.top_k,
         "test_frac": args.test_frac,
         "assays": rows,
@@ -185,6 +192,7 @@ def main() -> None:
                 seed=args.seed,
                 batch_size=args.batch_size,
                 n_boot=args.bootstrap,
+                group_by_position=args.scoring_mode == "grouped",
             )
         except ValueError as exc:
             print(f"[skip] {assay}: {exc}")
@@ -194,6 +202,7 @@ def main() -> None:
             "dataset": dataset.name,
             "dataset_repo": dataset.repo,
             "model": model_key,
+            "scoring_mode": args.scoring_mode,
             "assay": assay,
             "n_mutations": result["n_mutations"],
             "spearman": result["spearman"],
