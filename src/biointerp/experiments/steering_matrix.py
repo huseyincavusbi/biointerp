@@ -230,33 +230,14 @@ def main() -> None:
             )
 
         for index in range(args.eval_seqs):
+            sequence = generate_sequence(steer_map, 1000 + index)
+            sequences.append(sequence)
             if args.evaluator == "naturalness":
-                result = generate_and_label(
-                    gen_model,
-                    gen_tok,
-                    esm_model,
-                    esm_tok,
-                    aa_t,
-                    aa_index,
-                    run_args,
-                    device,
-                    seed_offset=1000 + index,
-                    steer_map=steer_map,
-                    capture_cett=args.capture_cett,
-                )
-                if result is None:
-                    continue
-                sequence = result["seq"]
-                score = float(np.mean(result["labels"]))
-                values.extend(result["labels"])
+                naturalness = esm_naturalness(esm_model, esm_tok, sequence, device, aa_t, aa_index)
+                per_sequence.append(float(np.mean(naturalness)))
+                values.extend(np.asarray(naturalness).tolist())
             else:
-                sequence = generate_sequence(steer_map, 1000 + index)
-                sequences.append(sequence)
-            if args.evaluator == "naturalness":
-                sequences.append(sequence)
-                per_sequence.append(score)
-                continue
-            per_sequence.append(float("nan"))
+                per_sequence.append(float("nan"))
 
         if args.evaluator == "plddt":
             folded = fold_many(sequences, fold_client, workers=args.fold_workers)
