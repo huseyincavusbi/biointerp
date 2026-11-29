@@ -33,7 +33,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument(
         "--scoring-mode",
         choices=("legacy", "grouped"),
-        default="legacy",
+        default="grouped",
         help="grouped scores all substitutions at a masked position in one forward",
     )
     p.add_argument("--top-k", type=int, default=25)
