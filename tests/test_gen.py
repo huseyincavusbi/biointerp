@@ -184,3 +184,29 @@ def test_generate_without_cett_capture_matches_text():
     assert baseline[3] == without[3]
     assert baseline[4] == without[4]
     assert without[1] == []
+
+
+def test_generate_batch_size_one_matches_reference():
+    model = FakeGpt2Model(hidden=12, intermediate=20, n_layers=2, eos_bias=-100.0)
+    tokenizer = FakeGpt2Tokenizer()
+    reference = gen.generate_with_cett(
+        model, tokenizer, n_steps=4, seed=5, greedy=False, device="cpu"
+    )
+    batched = gen.generate_batch_with_cett(
+        model, tokenizer, batch_size=1, n_steps=4, seed=5, greedy=False, device="cpu"
+    )
+    assert batched[0]["ids"] == reference[0]
+    assert batched[0]["texts"] == reference[2]
+    assert batched[0]["confs"] == reference[3]
+
+
+def test_generate_batch_shapes():
+    model = FakeGpt2Model(hidden=12, intermediate=20, n_layers=2, eos_bias=-100.0)
+    tokenizer = FakeGpt2Tokenizer()
+    results = gen.generate_batch_with_cett(
+        model, tokenizer, batch_size=3, n_steps=4, seed=2, greedy=False, device="cpu"
+    )
+    assert len(results) == 3
+    for result in results:
+        assert len(result["ids"]) == len(result["cetts"]) == 4
+        assert result["cetts"][0].shape == (2 * 20,)

@@ -23,8 +23,9 @@ from biointerp.core import RESULTS_DIR
 from biointerp.esm import AA_ALPHABET, aa_token_ids
 from biointerp.esm import load_model as load_esm
 from biointerp.experiments.generative_causal import generate_and_label
+from biointerp.experiments.generative_error_neurons import esm_naturalness
 from biointerp.experiments.generative_foldability import fold_many
-from biointerp.gen import generate_with_cett, load_generative
+from biointerp.gen import generate_batch_with_cett, generate_with_cett, load_generative
 from biointerp.models import get_spec
 from biointerp.repro import metadata
 from biointerp.steering import (
@@ -44,6 +45,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--api-key-env", default="BIOHUB_API_KEY")
     p.add_argument("--fold-model", default="esmfold2")
     p.add_argument("--fold-workers", type=int, default=4)
+    p.add_argument("--gen-batch-size", type=int, default=1)
     p.add_argument(
         "--capture-cett",
         action="store_true",
@@ -173,6 +175,60 @@ def main() -> None:
         sequences: list[str] = []
         per_sequence: list[float] = []
         values: list[float] = []
+
+        if args.gen_batch_size > 1:
+            for start in range(0, args.eval_seqs, args.gen_batch_size):
+                count = min(args.gen_batch_size, args.eval_seqs - start)
+                generated = generate_batch_with_cett(
+                    gen_model,
+                    gen_tok,
+                    batch_size=count,
+                    n_steps=args.n_steps,
+                    seed=args.seed + 1000 + start,
+                    temperature=args.temperature,
+                    greedy=False,
+                    device=device,
+                    steer_map=steer_map,
+                    capture_cett=args.capture_cett,
+                )
+                chunk = [
+                    "".join(char for char in "".join(item["texts"]) if char in aa_index)
+                    for item in generated
+                ]
+                sequences.extend(chunk)
+                if args.evaluator == "naturalness":
+                    for sequence in chunk:
+                        naturalness = esm_naturalness(
+                            esm_model, esm_tok, sequence, device, aa_t, aa_index
+                        )
+                        per_sequence.append(float(np.mean(naturalness)))
+                        values.extend(np.asarray(naturalness).tolist())
+                else:
+                    folded = fold_many(chunk, fold_client, workers=args.fold_workers)
+                    for plddt in folded:
+                        if plddt is None:
+                            per_sequence.append(float("nan"))
+                            continue
+                        per_sequence.append(float(np.mean(plddt)))
+                        values.extend(np.asarray(plddt).tolist())
+            mean = float(np.mean(values)) if values else float("nan")
+            print(f"{condition.name:20s} {args.evaluator} {mean:.4f} (n={len(values)})")
+            return (
+                {
+                    "condition": condition.name,
+                    "direction": condition.direction,
+                    "layer": condition.layer,
+                    "alpha": condition.alpha,
+                    "n_neurons": condition.n_neurons,
+                    metric_key: round(mean, 4),
+                    "n_points": len(values),
+                    "sequences": sequences,
+                    "per_sequence": [round(value, 6) for value in per_sequence],
+                },
+                sequences,
+                per_sequence,
+            )
+
         for index in range(args.eval_seqs):
             if args.evaluator == "naturalness":
                 result = generate_and_label(
@@ -261,6 +317,7 @@ def main() -> None:
         "evaluator": args.evaluator,
         "capture_cett": args.capture_cett,
         "fold_workers": args.fold_workers,
+        "gen_batch_size": args.gen_batch_size,
         "calib_seqs": args.calib_seqs,
         "eval_seqs": args.eval_seqs,
         "n_steps": args.n_steps,
