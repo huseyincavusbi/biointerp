@@ -128,3 +128,37 @@ def make_masked_batch(
         "attention_mask": torch.tensor(attention, dtype=torch.long),
     }
     return tokens, torch.tensor(positions, dtype=torch.long), true_aa
+
+
+def make_masked_batch_at(
+    sequences: List[str],
+    positions: List[int],
+    tokenizer,
+):
+    """Mask fixed token positions instead of sampling random positions.
+
+    ``positions`` are 1-based token indices, matching the cached extraction.
+    Returns tokens, mask positions, and one true residue per sequence.
+    """
+    if len(sequences) != len(positions):
+        raise ValueError("sequences and positions must have the same length")
+    batch_ids: List[List[int]] = []
+    mask_positions: List[List[int]] = []
+    true_aa: List[List[str]] = []
+    for sequence, position in zip(sequences, positions):
+        ids = list(tokenizer(sequence, add_special_tokens=True)["input_ids"])
+        if not 1 <= position < len(ids) - 1:
+            raise ValueError(f"position {position} outside tokenized sequence")
+        ids[position] = tokenizer.mask_token_id
+        batch_ids.append(ids)
+        mask_positions.append([position])
+        true_aa.append([sequence[position - 1]])
+
+    max_len = max(len(ids) for ids in batch_ids)
+    input_ids = [ids + [tokenizer.pad_token_id] * (max_len - len(ids)) for ids in batch_ids]
+    attention = [[1] * len(ids) + [0] * (max_len - len(ids)) for ids in batch_ids]
+    tokens = {
+        "input_ids": torch.tensor(input_ids, dtype=torch.long),
+        "attention_mask": torch.tensor(attention, dtype=torch.long),
+    }
+    return tokens, torch.tensor(mask_positions, dtype=torch.long), true_aa

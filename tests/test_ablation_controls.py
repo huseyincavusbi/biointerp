@@ -15,6 +15,7 @@ def test_main_runs_small_condition_matrix(monkeypatch, tmp_path):
         cett=rng.normal(size=(n, features)).astype(np.float16),
         correct=np.arange(n) % 2 == 0,
         protein=np.arange(n),
+        position=np.full(n, 5),
     )
     fasta = tmp_path / "seqs.fasta"
     fasta.write_text("".join(f">seq{i}\nACDEFGHIKLMNPQRSTVWY\n" for i in range(n)))
