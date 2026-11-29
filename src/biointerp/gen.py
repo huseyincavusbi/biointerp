@@ -133,6 +133,7 @@ def generate_with_cett(
     device: Optional[str] = None,
     steer_map: Optional[Dict[int, Tuple[np.ndarray, float]]] = None,
     capture_layers: Optional[List[int]] = None,
+    capture_cett: bool = True,
 ):
     """Greedy/sampled generation with per-step CETT at the emitted position.
 
@@ -159,8 +160,9 @@ def generate_with_cett(
 
         return hook
 
-    for i in range(n_layers):
-        handles.append(get_ffn_output_proj(blocks[i]).register_forward_hook(make_hook(i)))
+    if capture_cett:
+        for i in range(n_layers):
+            handles.append(get_ffn_output_proj(blocks[i]).register_forward_hook(make_hook(i)))
 
     def make_capture_hook(layer: int):
         def hook(module, inputs, output):
@@ -218,13 +220,14 @@ def generate_with_cett(
             probs = torch.softmax(logits.float(), dim=-1)
             step_confs.append(float(probs.max().item()))
             step_ents.append(float(-(probs * (probs + 1e-12).log()).sum().item()))
-            cett = torch.cat(
-                [
-                    torch.abs(z_cache[i]) * col_norms[i] / (float(h_cache[i].norm()) + 1e-8)
-                    for i in range(n_layers)
-                ]
-            )
-            step_cetts.append(cett)
+            if capture_cett:
+                cett = torch.cat(
+                    [
+                        torch.abs(z_cache[i]) * col_norms[i] / (float(h_cache[i].norm()) + 1e-8)
+                        for i in range(n_layers)
+                    ]
+                )
+                step_cetts.append(cett)
             step_ids.append(next_id)
             step_texts.append(tokenizer.decode([next_id]))
             tokens = torch.cat([tokens, torch.tensor([[next_id]], device=dev)], dim=1)

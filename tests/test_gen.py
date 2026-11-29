@@ -160,3 +160,27 @@ def test_generate_with_cett_zero_steering_is_identity():
     assert base[0] == steered[0]
     for a, b in zip(base[1], steered[1]):
         torch.testing.assert_close(a, b)
+
+
+def test_generate_without_cett_capture_matches_text():
+    model = FakeGpt2Model(hidden=12, intermediate=20, n_layers=2, eos_bias=-100.0)
+    tokenizer = FakeGpt2Tokenizer()
+
+    baseline = gen.generate_with_cett(
+        model, tokenizer, n_steps=4, seed=3, greedy=False, device="cpu"
+    )
+    without = gen.generate_with_cett(
+        model,
+        tokenizer,
+        n_steps=4,
+        seed=3,
+        greedy=False,
+        device="cpu",
+        capture_cett=False,
+    )
+
+    assert baseline[0] == without[0]
+    assert baseline[2] == without[2]
+    assert baseline[3] == without[3]
+    assert baseline[4] == without[4]
+    assert without[1] == []

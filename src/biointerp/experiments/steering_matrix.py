@@ -23,7 +23,7 @@ from biointerp.core import RESULTS_DIR
 from biointerp.esm import AA_ALPHABET, aa_token_ids
 from biointerp.esm import load_model as load_esm
 from biointerp.experiments.generative_causal import generate_and_label
-from biointerp.experiments.viability_scorer import fold_plddt
+from biointerp.experiments.generative_foldability import fold_many
 from biointerp.gen import generate_with_cett, load_generative
 from biointerp.models import get_spec
 from biointerp.repro import metadata
@@ -43,6 +43,12 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--evaluator", choices=("naturalness", "plddt"), default="naturalness")
     p.add_argument("--api-key-env", default="BIOHUB_API_KEY")
     p.add_argument("--fold-model", default="esmfold2")
+    p.add_argument("--fold-workers", type=int, default=4)
+    p.add_argument(
+        "--capture-cett",
+        action="store_true",
+        help="keep CETT capture (legacy behavior); off by default",
+    )
     p.add_argument("--calib-seqs", type=int, default=4)
     p.add_argument("--eval-seqs", type=int, default=3)
     p.add_argument("--n-steps", type=int, default=60)
@@ -117,6 +123,7 @@ def main() -> None:
             device,
             seed_offset=index,
             capture_layers=layers,
+            capture_cett=args.capture_cett,
         )
         if result is None:
             continue
@@ -149,6 +156,7 @@ def main() -> None:
             greedy=False,
             device=device,
             steer_map=steer_map,
+            capture_cett=args.capture_cett,
         )
         return "".join(char for char in "".join(texts) if char in aa_index)
 
@@ -178,6 +186,7 @@ def main() -> None:
                     device,
                     seed_offset=1000 + index,
                     steer_map=steer_map,
+                    capture_cett=args.capture_cett,
                 )
                 if result is None:
                     continue
@@ -186,11 +195,24 @@ def main() -> None:
                 values.extend(result["labels"])
             else:
                 sequence = generate_sequence(steer_map, 1000 + index)
-                plddt = fold_plddt(sequence, fold_client)
+                sequences.append(sequence)
+            if args.evaluator == "naturalness":
+                sequences.append(sequence)
+                per_sequence.append(score)
+                continue
+            per_sequence.append(float("nan"))
+
+        if args.evaluator == "plddt":
+            folded = fold_many(sequences, fold_client, workers=args.fold_workers)
+            per_sequence = []
+            values = []
+            for plddt in folded:
+                if plddt is None:
+                    per_sequence.append(float("nan"))
+                    continue
                 score = float(np.mean(plddt))
-                values.extend(plddt.tolist())
-            sequences.append(sequence)
-            per_sequence.append(score)
+                per_sequence.append(score)
+                values.extend(np.asarray(plddt).tolist())
 
         mean = float(np.mean(values)) if values else float("nan")
         print(f"{condition.name:20s} {args.evaluator} {mean:.4f} (n={len(values)})")
@@ -203,6 +225,8 @@ def main() -> None:
                 "n_neurons": condition.n_neurons,
                 metric_key: round(mean, 4),
                 "n_points": len(values),
+                "sequences": sequences,
+                "per_sequence": [round(value, 6) for value in per_sequence],
             },
             sequences,
             per_sequence,
@@ -235,6 +259,8 @@ def main() -> None:
         "gen_model": gen_spec["hf_id"],
         "scorer_model": scorer_spec["hf_id"],
         "evaluator": args.evaluator,
+        "capture_cett": args.capture_cett,
+        "fold_workers": args.fold_workers,
         "calib_seqs": args.calib_seqs,
         "eval_seqs": args.eval_seqs,
         "n_steps": args.n_steps,
