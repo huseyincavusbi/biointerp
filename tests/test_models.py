@@ -98,3 +98,15 @@ def test_load_model_unknown_adapter(monkeypatch):
     monkeypatch.setattr(models, "registry", lambda: {"odd": {"adapter": "bogus", "hf_id": "x"}})
     with pytest.raises(ValueError, match="unknown adapter"):
         models.load_model("odd")
+
+
+def test_load_model_forwards_dtype_for_esm(monkeypatch):
+    calls = []
+
+    def fake(hf_id, device, dtype):
+        calls.append((hf_id, device, dtype))
+        return "model", "tokenizer", "cpu"
+
+    monkeypatch.setattr("biointerp.esm.load_model", fake)
+    models.load_model("esm2_8m", "cpu", "fp16")
+    assert calls == [("facebook/esm2_t6_8M_UR50D", "cpu", "fp16")]

@@ -48,7 +48,9 @@ def list_models(modality: Optional[str] = None) -> list[str]:
     return sorted(reg)
 
 
-def load_model(key_or_id: str, device: Optional[str] = None) -> Tuple[object, object, str]:
+def load_model(
+    key_or_id: str, device: Optional[str] = None, dtype: Optional[str] = None
+) -> Tuple[object, object, str]:
     spec = get_spec(key_or_id)
     if spec.get("modality") == "dna":
         from biointerp.dna import load_dna_model
@@ -64,4 +66,6 @@ def load_model(key_or_id: str, device: Optional[str] = None) -> Tuple[object, ob
         from biointerp.gen import load_generative as _load
     else:
         raise ValueError(f"unknown adapter {adapter!r} for model {key_or_id!r}")
+    if dtype is not None and adapter in {"esm", "esmc"}:
+        return _load(spec["hf_id"], device, dtype)
     return _load(spec["hf_id"], device)

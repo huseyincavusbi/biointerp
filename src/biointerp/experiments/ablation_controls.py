@@ -32,7 +32,7 @@ from biointerp.esm import (
 )
 from biointerp.models import get_spec, load_model
 from biointerp.repro import metadata
-from biointerp.task import make_masked_batch
+from biointerp.task import make_masked_batch_at
 
 
 def parse_args() -> argparse.Namespace:
@@ -48,6 +48,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--batch-size", type=int, default=16)
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--device", default=None)
+    p.add_argument("--dtype", default=None, help="fp16/bf16 on supported accelerators")
     p.add_argument("--out", default=str(RESULTS_DIR / "ablation_controls.json"))
     p.add_argument("--figure", default=str(RESULTS_DIR / "ablation_controls.png"))
     p.add_argument(
@@ -63,6 +64,7 @@ def load_split(npz: str, assignments: str):
     cett = data["cett"]
     y = (~data["correct"]).astype(int)
     protein = data["protein"]
+    positions = data["position"].astype(int)
 
     split_of: dict[str, str] = {}
     for line in Path(assignments).read_text().splitlines()[1:]:
@@ -74,13 +76,21 @@ def load_split(npz: str, assignments: str):
     ids = np.asarray([f"seq{int(index)}" for index in protein])
     keep = np.asarray([split_of.get(record_id) in {"train", "test"} for record_id in ids])
     is_test = np.asarray([split_of.get(record_id) == "test" for record_id in ids])
-    return cett[keep], y[keep], protein[keep], ~is_test[keep], is_test[keep]
+    return (
+        cett[keep],
+        y[keep],
+        protein[keep],
+        positions[keep],
+        ~is_test[keep],
+        is_test[keep],
+    )
 
 
 def mean_activations(
     model,
     tokenizer,
     sequences,
+    positions,
     layers: list[int],
     intermediate: int,
     device,
@@ -94,16 +104,15 @@ def mean_activations(
 
     for start in range(0, len(sequences), batch_size):
         batch = sequences[start : start + batch_size]
-        tokens, positions, _ = make_masked_batch(
-            batch, tokenizer, masks_per_seq=1, seed=seed + start
-        )
+        batch_positions = positions[start : start + batch_size]
+        tokens, mask_positions, _ = make_masked_batch_at(batch, batch_positions, tokenizer)
         tokens = {key: value.to(device) for key, value in tokens.items()}
-        positions = positions.to(device)
-        b_idx = torch.arange(positions.shape[0], device=device).unsqueeze(1)
+        mask_positions = mask_positions.to(device)
+        b_idx = torch.arange(mask_positions.shape[0], device=device).unsqueeze(1)
 
         def hook_factory(layer):
             def hook(module, inputs, output):
-                sums[layer] += inputs[0][b_idx, positions].squeeze(1).sum(dim=0).float().cpu()
+                sums[layer] += inputs[0][b_idx, mask_positions].squeeze(1).sum(dim=0).float().cpu()
                 return output
 
             return hook
@@ -130,6 +139,7 @@ def run_condition(
     model,
     tokenizer,
     sequences,
+    positions,
     layers: list[int],
     aa_t: torch.Tensor,
     aa_index: dict[str, int],
@@ -152,7 +162,9 @@ def run_condition(
                 def hook(module, inputs, output):
                     z = inputs[0]
                     idx = local_idx.to(z.device)
-                    delta = (mean.to(z.device) - z[..., idx]) @ module.weight[:, idx].T
+                    mean_vec = mean.to(z.device, dtype=z.dtype)
+                    weight = module.weight[:, idx].to(z.dtype)
+                    delta = (mean_vec - z[..., idx]) @ weight.T
                     return output + delta
 
                 return hook
@@ -164,15 +176,16 @@ def run_condition(
     try:
         for start in range(0, len(sequences), batch_size):
             batch = sequences[start : start + batch_size]
-            tokens, positions, true_aa = make_masked_batch(
-                batch, tokenizer, masks_per_seq=1, seed=seed + start
+            batch_positions = positions[start : start + batch_size]
+            tokens, mask_positions, true_aa = make_masked_batch_at(
+                batch, batch_positions, tokenizer
             )
             tokens = {key: value.to(device) for key, value in tokens.items()}
-            positions = positions.to(device)
-            b_idx = torch.arange(positions.shape[0], device=device).unsqueeze(1)
+            mask_positions = mask_positions.to(device)
+            b_idx = torch.arange(mask_positions.shape[0], device=device).unsqueeze(1)
             with torch.no_grad():
                 out = model(**tokens)
-            logits = out.logits[b_idx, positions][..., aa_t].squeeze(1)
+            logits = out.logits[b_idx, mask_positions][..., aa_t].squeeze(1)
             probs = torch.softmax(logits.float(), dim=-1).cpu().numpy()
             true_flat = [aa for row in true_aa for aa in row]
             true_index = np.asarray([aa_index[aa] for aa in true_flat])
@@ -232,7 +245,7 @@ def main() -> None:
         print(f"summary: {summary}")
         print(f"wrote: {args.out}")
         return
-    cett, y, protein, train, test = load_split(args.npz, args.assignments)
+    cett, y, protein, positions, train, test = load_split(args.npz, args.assignments)
     sequences = load_sequences(args.fasta)
     if len(sequences) < len(protein):
         raise SystemExit("FASTA has fewer sequences than the feature matrix")
@@ -251,7 +264,7 @@ def main() -> None:
     if spec.get("adapter") != "esm":
         raise SystemExit(f"ablation adapter {spec.get('adapter')!r} not implemented")
 
-    model, tokenizer, device = load_model(model_key, args.device)
+    model, tokenizer, device = load_model(model_key, args.device, args.dtype)
     layers = list(range(len(get_transformer_layers(model))))
     config = getattr(model, "config", None)
     intermediate = int(getattr(config, "intermediate_size", None) or model.intermediate_size)
@@ -259,12 +272,15 @@ def main() -> None:
     aa_t = torch.tensor(aa_ids, device=device)
     aa_index = {aa: index for index, aa in enumerate(AA_ALPHABET)}
 
-    calib_sequences = [sequences[int(index)] for index in calib_index]
-    eval_sequences = [sequences[int(index)] for index in eval_index]
+    calib_sequences = [sequences[int(protein[index])] for index in calib_index]
+    eval_sequences = [sequences[int(protein[index])] for index in eval_index]
+    calib_positions = [int(value) for value in positions[calib_index]]
+    eval_positions = [int(value) for value in positions[eval_index]]
     mean_z = mean_activations(
         model,
         tokenizer,
         calib_sequences,
+        calib_positions,
         layers,
         intermediate,
         device,
@@ -301,6 +317,7 @@ def main() -> None:
             model,
             tokenizer,
             eval_sequences,
+            eval_positions,
             layers,
             aa_t,
             aa_index,
@@ -319,6 +336,7 @@ def main() -> None:
     result = {
         "meta": metadata(),
         "model": model_key,
+        "dtype": args.dtype,
         "k": args.k,
         "draws": args.draws,
         "n_calib": len(calib_sequences),
