@@ -128,3 +128,43 @@ def test_aggregate_only_rebuilds_summary_from_saved_jsons(monkeypatch, tmp_path)
     assert [row["assay"] for row in summary["assays"]] == ["A", "B"]
     assert summary["wins"] == 2
     assert all("q_value" in row for row in summary["assays"])
+
+
+def test_grouped_scoring_matches_legacy():
+    import numpy as np
+    from _fake_models import FakeEsmModel, FakeEsmTokenizer
+
+    from biointerp.vep import Esm2Scorer
+
+    target = "ACACACACAC"
+    rows = [
+        {
+            "muts": [("A", 2, "C")],
+            "score": 0.1,
+            "bin": 0.0,
+            "target": target,
+        },
+        {
+            "muts": [("C", 2, "A")],
+            "score": -0.1,
+            "bin": 1.0,
+            "target": target,
+        },
+        {
+            "muts": [("A", 4, "C")],
+            "score": 0.2,
+            "bin": 0.0,
+            "target": target,
+        },
+    ]
+    model = FakeEsmModel(hidden=8, intermediate=12, n_layers=2).eval()
+    tokenizer = FakeEsmTokenizer()
+    scorer = Esm2Scorer(model, tokenizer, "cpu")
+
+    legacy = scorer.score_rows(rows, batch_size=8, group_by_position=False)
+    grouped = scorer.score_rows(rows, batch_size=8, group_by_position=True)
+
+    np.testing.assert_allclose(grouped["scores"], legacy["scores"], atol=1e-5)
+    np.testing.assert_allclose(grouped["confidence"], legacy["confidence"], atol=1e-5)
+    np.testing.assert_array_equal(grouped["correct"], legacy["correct"])
+    np.testing.assert_allclose(grouped["cett"], legacy["cett"], atol=1e-5)

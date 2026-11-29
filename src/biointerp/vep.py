@@ -74,6 +74,7 @@ class Esm2Scorer:
 
     def __init__(self, model, tokenizer, device):
         self.model = model
+        self._token_cache: dict[str, list[int]] = {}
         self.tokenizer = tokenizer
         self.device = device
         self.n_layers = len(get_transformer_layers(model))
@@ -87,8 +88,15 @@ class Esm2Scorer:
         self._aa_ids = aa_token_ids(tokenizer)
         self._aa_index = {aa: index for index, aa in enumerate(AA_ALPHABET)}
 
-    def score_rows(
-        self, rows: Sequence[Mapping[str, object]], batch_size: int = 16
+    def _token_ids(self, target: str) -> list[int]:
+        cached = self._token_cache.get(target)
+        if cached is None:
+            cached = list(self.tokenizer(target, add_special_tokens=True)["input_ids"])
+            self._token_cache[target] = cached
+        return list(cached)
+
+    def _score_legacy(
+        self, rows: Sequence[Mapping[str, object]], batch_size: int
     ) -> dict[str, np.ndarray]:
         groups: dict[int, list[Mapping[str, object]]] = {}
         for row in rows:
@@ -106,7 +114,7 @@ class Esm2Scorer:
                 batch = group_rows[start : start + batch_size]
                 ids_list, positions = [], []
                 for row in batch:
-                    ids = list(self.tokenizer(row["target"], add_special_tokens=True)["input_ids"])
+                    ids = self._token_ids(str(row["target"]))
                     position_list = []
                     for _wild_type, position, _mutant in row["muts"]:  # type: ignore[index]
                         ids[position] = self.tokenizer.mask_token_id
@@ -164,6 +172,119 @@ class Esm2Scorer:
             "cett": np.stack(cett_all).astype(np.float32),
         }
 
+    def _score_grouped(
+        self, rows: Sequence[Mapping[str, object]], batch_size: int
+    ) -> dict[str, np.ndarray]:
+        grouped: dict[tuple[str, tuple[int, ...]], list[int]] = {}
+        for index, row in enumerate(rows):
+            positions = tuple(int(position) for _, position, _ in row["muts"])  # type: ignore[index]
+            grouped.setdefault((str(row["target"]), positions), []).append(index)
+
+        keys = list(grouped)
+        n_rows = len(rows)
+        scores = np.full(n_rows, np.nan)
+        confidence = np.full(n_rows, np.nan)
+        correct = np.zeros(n_rows, dtype=bool)
+        cett_all = [None] * n_rows
+        started = time.time()
+
+        def batch_key(key):
+            target, positions = key
+            return (len(self._token_ids(target)), len(positions))
+
+        buckets: dict[tuple[int, int], list[tuple[str, tuple[int, ...]]]] = {}
+        for key in keys:
+            buckets.setdefault(batch_key(key), []).append(key)
+
+        for bucket in buckets.values():
+            for start in range(0, len(bucket), batch_size):
+                batch_keys = bucket[start : start + batch_size]
+                mutation_count = len(batch_keys[0][1])
+                max_len = max(len(self._token_ids(target)) for target, _ in batch_keys)
+                ids_list = []
+                positions = []
+                for target, position_tuple in batch_keys:
+                    ids = self._token_ids(target)
+                    for position in position_tuple:
+                        ids[position] = self.tokenizer.mask_token_id
+                    pad = self.tokenizer.pad_token_id
+                    ids_list.append(ids + [pad] * (max_len - len(ids)))
+                    positions.append(list(position_tuple))
+
+                tokens = {
+                    "input_ids": torch.tensor(ids_list, device=self.device),
+                    "attention_mask": torch.tensor(
+                        [
+                            [1] * len(self._token_ids(target))
+                            + [0] * (max_len - len(self._token_ids(target)))
+                            for target, _ in batch_keys
+                        ],
+                        dtype=torch.long,
+                        device=self.device,
+                    ),
+                }
+                position_tensor = torch.tensor(positions, dtype=torch.long, device=self.device)
+                result = extract_cett_batch(
+                    self.model,
+                    tokens,
+                    position_tensor,
+                    self._layers,
+                    self._col_norms,
+                    self._aa_ids,
+                )
+                logits = result["logits_aa"].cpu().numpy()
+                probabilities = result["probs"].cpu().numpy()
+                cett = result["cett"].cpu().numpy().astype(np.float16)
+
+                for group_index, key in enumerate(batch_keys):
+                    group_rows = grouped[key]
+                    group_cett = cett[
+                        group_index * mutation_count : (group_index + 1) * mutation_count
+                    ].mean(axis=0)
+                    group_confidence = float(
+                        probabilities[
+                            group_index * mutation_count : (group_index + 1) * mutation_count
+                        ].max()
+                    )
+                    for row_index in group_rows:
+                        row = rows[row_index]
+                        score = 0.0
+                        for offset, (wild_type, _position, mutant) in enumerate(row["muts"]):  # type: ignore[index]
+                            score += float(
+                                logits[
+                                    group_index * mutation_count + offset, self._aa_index[mutant]
+                                ]
+                                - logits[
+                                    group_index * mutation_count + offset,
+                                    self._aa_index[wild_type],
+                                ]
+                            )
+                        scores[row_index] = score
+                        confidence[row_index] = group_confidence
+                        correct[row_index] = (score < 0) == (row["bin"] < 0.5)  # type: ignore[operator]
+                        cett_all[row_index] = group_cett
+
+                done = min(start + len(batch_keys), len(keys))
+                if done % (batch_size * 5) < batch_size:
+                    print(f"  scored {done}/{len(keys)} positions | {time.time() - started:.0f}s")
+
+        return {
+            "scores": scores,
+            "confidence": confidence,
+            "correct": correct,
+            "cett": np.stack(cett_all).astype(np.float32),
+        }
+
+    def score_rows(
+        self,
+        rows: Sequence[Mapping[str, object]],
+        batch_size: int = 16,
+        group_by_position: bool = False,
+    ) -> dict[str, np.ndarray]:
+        if group_by_position:
+            return self._score_grouped(rows, batch_size)
+        return self._score_legacy(rows, batch_size)
+
 
 def run_vep(
     rows: Sequence[Mapping[str, object]],
@@ -174,9 +295,10 @@ def run_vep(
     seed: int = 0,
     batch_size: int = 16,
     n_boot: int = 1000,
+    group_by_position: bool = False,
 ) -> dict[str, object]:
     """Score one assay, fit the error probe, and return metrics plus arrays."""
-    scored = scorer.score_rows(rows, batch_size=batch_size)
+    scored = scorer.score_rows(rows, batch_size=batch_size, group_by_position=group_by_position)
     y = (~scored["correct"]).astype(int)
     if len(np.unique(y)) < 2:
         raise ValueError("single-class labels")
