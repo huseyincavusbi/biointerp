@@ -192,7 +192,7 @@ def generate_with_cett(
             blocks[layer].register_forward_hook(make_steer_hook(layer, direction, alpha))
         )
 
-    torch.manual_seed(seed)
+    generator = torch.Generator(device="cpu").manual_seed(seed)
     start_id = (
         tokenizer.eos_token_id if tokenizer.eos_token_id is not None else tokenizer.bos_token_id
     )
@@ -214,7 +214,9 @@ def generate_with_cett(
                 next_id = int(logits.argmax().item())
             else:
                 probs = torch.softmax(logits / temperature, dim=-1)
-                next_id = int(torch.multinomial(probs, 1).item())
+                next_id = int(
+                    torch.multinomial(probs.float().cpu(), 1, generator=generator).item()
+                )
             if next_id == tokenizer.eos_token_id:
                 break
             probs = torch.softmax(logits.float(), dim=-1)
@@ -350,7 +352,10 @@ def generate_batch_with_cett(
             blocks[layer].register_forward_hook(make_steer_hook(layer, direction, alpha))
         )
 
-    torch.manual_seed(seed)
+    generators = [
+        torch.Generator(device="cpu").manual_seed(seed + row)
+        for row in range(batch_size)
+    ]
     start_id = (
         tokenizer.eos_token_id if tokenizer.eos_token_id is not None else tokenizer.bos_token_id
     )
@@ -371,7 +376,20 @@ def generate_batch_with_cett(
             if greedy:
                 next_ids = logits.argmax(dim=-1)
             else:
-                next_ids = torch.multinomial(probabilities, 1).squeeze(1)
+                next_ids = torch.tensor(
+                    [
+                        int(
+                            torch.multinomial(
+                                probabilities[row].float().cpu(),
+                                1,
+                                generator=generators[row],
+                            ).item()
+                        )
+                        for row in range(batch_size)
+                    ],
+                    dtype=torch.long,
+                    device=dev,
+                )
 
             full_probs = torch.softmax(logits.float(), dim=-1)
             confidences = full_probs.max(dim=-1).values

@@ -210,3 +210,20 @@ def test_generate_batch_shapes():
     for result in results:
         assert len(result["ids"]) == len(result["cetts"]) == 4
         assert result["cetts"][0].shape == (2 * 20,)
+
+
+def test_generate_batch_uses_per_row_seeds():
+    model = FakeGpt2Model(hidden=12, intermediate=20, n_layers=2, eos_bias=-100.0)
+    tokenizer = FakeGpt2Tokenizer()
+    singles = [
+        gen.generate_with_cett(
+            model, tokenizer, n_steps=4, seed=10 + row, greedy=False, device="cpu"
+        )
+        for row in range(3)
+    ]
+    batch = gen.generate_batch_with_cett(
+        model, tokenizer, batch_size=3, n_steps=4, seed=10, greedy=False, device="cpu"
+    )
+    for row in range(3):
+        assert batch[row]["texts"] == singles[row][2]
+        np.testing.assert_allclose(batch[row]["confs"], singles[row][3], atol=1e-5)
