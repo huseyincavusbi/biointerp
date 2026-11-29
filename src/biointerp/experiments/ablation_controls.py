@@ -272,8 +272,8 @@ def main() -> None:
     aa_t = torch.tensor(aa_ids, device=device)
     aa_index = {aa: index for index, aa in enumerate(AA_ALPHABET)}
 
-    calib_sequences = [sequences[int(index)] for index in calib_index]
-    eval_sequences = [sequences[int(index)] for index in eval_index]
+    calib_sequences = [sequences[int(protein[index])] for index in calib_index]
+    eval_sequences = [sequences[int(protein[index])] for index in eval_index]
     calib_positions = [int(value) for value in positions[calib_index]]
     eval_positions = [int(value) for value in positions[eval_index]]
     mean_z = mean_activations(
