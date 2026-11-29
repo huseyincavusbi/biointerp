@@ -68,6 +68,7 @@ def generate_and_label(
     seed_offset,
     steer_map=None,
     capture_layers=None,
+    capture_cett: bool = True,
 ):
     out = generate_with_cett(
         gen_model,
@@ -79,6 +80,7 @@ def generate_and_label(
         device=device,
         steer_map=steer_map,
         capture_layers=capture_layers,
+        capture_cett=capture_cett,
     )
     if capture_layers:
         ids, cetts, texts, confs, ents, hidden = out
