@@ -214,9 +214,7 @@ def generate_with_cett(
                 next_id = int(logits.argmax().item())
             else:
                 probs = torch.softmax(logits / temperature, dim=-1)
-                next_id = int(
-                    torch.multinomial(probs.float().cpu(), 1, generator=generator).item()
-                )
+                next_id = int(torch.multinomial(probs.float().cpu(), 1, generator=generator).item())
             if next_id == tokenizer.eos_token_id:
                 break
             probs = torch.softmax(logits.float(), dim=-1)
@@ -353,8 +351,7 @@ def generate_batch_with_cett(
         )
 
     generators = [
-        torch.Generator(device="cpu").manual_seed(seed + row)
-        for row in range(batch_size)
+        torch.Generator(device="cpu").manual_seed(seed + row) for row in range(batch_size)
     ]
     start_id = (
         tokenizer.eos_token_id if tokenizer.eos_token_id is not None else tokenizer.bos_token_id
