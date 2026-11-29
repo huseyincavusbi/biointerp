@@ -44,6 +44,11 @@ def load_model(
             model = AutoModelForMaskedLM.from_pretrained(model_name, dtype=torch.bfloat16)
         except TypeError:
             model = AutoModelForMaskedLM.from_pretrained(model_name, torch_dtype=torch.bfloat16)
+    elif dtype in ("fp16", "float16", "half"):
+        try:
+            model = AutoModelForMaskedLM.from_pretrained(model_name, dtype=torch.float16)
+        except TypeError:
+            model = AutoModelForMaskedLM.from_pretrained(model_name, torch_dtype=torch.float16)
     else:
         model = AutoModelForMaskedLM.from_pretrained(model_name)
     model.eval()

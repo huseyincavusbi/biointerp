@@ -48,6 +48,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--batch-size", type=int, default=16)
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--device", default=None)
+    p.add_argument("--dtype", default=None, help="fp16/bf16 on supported accelerators")
     p.add_argument("--out", default=str(RESULTS_DIR / "ablation_controls.json"))
     p.add_argument("--figure", default=str(RESULTS_DIR / "ablation_controls.png"))
     p.add_argument(
@@ -251,7 +252,7 @@ def main() -> None:
     if spec.get("adapter") != "esm":
         raise SystemExit(f"ablation adapter {spec.get('adapter')!r} not implemented")
 
-    model, tokenizer, device = load_model(model_key, args.device)
+    model, tokenizer, device = load_model(model_key, args.device, args.dtype)
     layers = list(range(len(get_transformer_layers(model))))
     config = getattr(model, "config", None)
     intermediate = int(getattr(config, "intermediate_size", None) or model.intermediate_size)
@@ -319,6 +320,7 @@ def main() -> None:
     result = {
         "meta": metadata(),
         "model": model_key,
+        "dtype": args.dtype,
         "k": args.k,
         "draws": args.draws,
         "n_calib": len(calib_sequences),
