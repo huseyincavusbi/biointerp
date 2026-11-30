@@ -23,3 +23,5 @@ args:
   - "10"
   - "--fold-workers"
   - "8"
+  - "--fold-rate"
+  - "15"

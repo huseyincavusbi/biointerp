@@ -20,6 +20,7 @@ import argparse
 import json
 import os
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -48,6 +49,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--device", default=None)
     p.add_argument("--fold-workers", type=int, default=4)
+    p.add_argument("--fold-rate", type=int, default=15, help="max fold requests per minute")
     p.add_argument("--out", default=str(RESULTS_DIR / "generative_foldability.json"))
     return p.parse_args()
 
@@ -90,11 +92,24 @@ def fold_retry(clean, client, timeout_s=300, tries=4):
     raise RuntimeError(f"fold failed after {tries} tries: {last}")
 
 
-def fold_many(cleans, client, workers=4):
+def fold_many(cleans, client, workers=4, max_per_minute=15):
     """Fold a list of sequences in a thread pool; None for sequences that
-    fail after retries. Order-preserving."""
+    fail after retries. Order-preserving.
+
+    ``max_per_minute`` spaces fold starts across all workers so the Forge
+    API's per-minute request cap is not exceeded. Set to 0 to disable.
+    """
+    interval = 60.0 / max_per_minute if max_per_minute > 0 else 0.0
+    gate = threading.Lock()
+    next_slot = [0.0]
 
     def one(s):
+        if interval:
+            with gate:
+                wait = next_slot[0] - time.monotonic()
+                if wait > 0:
+                    time.sleep(wait)
+                next_slot[0] = time.monotonic() + interval
         try:
             return fold_retry(s, client)
         except RuntimeError as e:
@@ -160,7 +175,7 @@ def main() -> None:
         flush=True,
     )
     cleans = [g["clean"] if g else "" for g in gens]
-    folds = fold_many([c for c in cleans if c], client, args.fold_workers)
+    folds = fold_many([c for c in cleans if c], client, args.fold_workers, args.fold_rate)
     it = iter(folds)
     hidden_by_layer = {l: [] for l in layers}
     all_labels = []
@@ -208,7 +223,9 @@ def main() -> None:
             if g is not None:
                 gs.append(g)
         vals = []
-        for g, pl in zip(gs, fold_many([g["clean"] for g in gs], client, args.fold_workers)):
+        for g, pl in zip(
+            gs, fold_many([g["clean"] for g in gs], client, args.fold_workers, args.fold_rate)
+        ):
             if pl is None:
                 continue
             L = min(len(g["clean"]), len(pl))

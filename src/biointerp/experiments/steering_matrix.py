@@ -45,6 +45,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--api-key-env", default="BIOHUB_API_KEY")
     p.add_argument("--fold-model", default="esmfold2")
     p.add_argument("--fold-workers", type=int, default=4)
+    p.add_argument("--fold-rate", type=int, default=15, help="max fold requests per minute")
     p.add_argument("--gen-batch-size", type=int, default=1)
     p.add_argument(
         "--capture-cett",
@@ -204,7 +205,12 @@ def main() -> None:
                         per_sequence.append(float(np.mean(naturalness)))
                         values.extend(np.asarray(naturalness).tolist())
                 else:
-                    folded = fold_many(chunk, fold_client, workers=args.fold_workers)
+                    folded = fold_many(
+                        chunk,
+                        fold_client,
+                        workers=args.fold_workers,
+                        max_per_minute=args.fold_rate,
+                    )
                     for plddt in folded:
                         if plddt is None:
                             per_sequence.append(float("nan"))
@@ -240,7 +246,12 @@ def main() -> None:
                 per_sequence.append(float("nan"))
 
         if args.evaluator == "plddt":
-            folded = fold_many(sequences, fold_client, workers=args.fold_workers)
+            folded = fold_many(
+                sequences,
+                fold_client,
+                workers=args.fold_workers,
+                max_per_minute=args.fold_rate,
+            )
             per_sequence = []
             values = []
             for plddt in folded:
