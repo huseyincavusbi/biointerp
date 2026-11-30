@@ -50,8 +50,9 @@ biointerp run steering_plddt_pilot --set seed=0
 biointerp grid conf/grids/steering_plddt_pilot.yaml
 ```
 
-`conf/steering/*.yaml` holds the condition matrix; `conf/experiment/steering_plddt_*.yaml`
-holds the run protocol. Edit either to swap models or change doses.
+`conf/steering/plddt_pilot.yaml` holds the condition matrix;
+`conf/experiment/steering_plddt_pilot.yaml` holds the run protocol. Edit either to swap
+models or change doses.
 
 ## Carbon-X environment
 

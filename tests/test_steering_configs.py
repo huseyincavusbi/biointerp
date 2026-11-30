@@ -6,7 +6,6 @@ from biointerp.runner import build_argv, load_config, run_grid
 from biointerp.steering import parse_conditions
 
 PILOT = Path("conf/steering/plddt_pilot.yaml")
-FULL = Path("conf/steering/plddt_full.yaml")
 
 
 def _conditions(path: Path):
@@ -36,16 +35,6 @@ def test_plddt_pilot_design_is_complete():
     assert _flag_value(argv, "--eval-seqs") == "10"
     assert _flag_value(argv, "--gen-batch-size") == "10"
     assert _flag_value(argv, "--gen-model-key") == "protgpt2"
-
-
-def test_plddt_full_design_is_complete():
-    conditions = _conditions(FULL)
-    assert len(conditions) == 7
-    cfg = load_config("steering_plddt_full")
-    argv = build_argv(cfg)
-    assert _flag_value(argv, "--conditions") == "conf/steering/plddt_full.yaml"
-    assert _flag_value(argv, "--calib-seqs") == "12"
-    assert _flag_value(argv, "--eval-seqs") == "30"
 
 
 def test_plddt_pilot_grid_runs_three_seeds():
