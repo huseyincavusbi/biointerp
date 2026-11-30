@@ -1,4 +1,4 @@
-module: biointerp.experiments.steering_matrix
+module: biointerp.experiments.steering_plddt_pilot
 model_key: false
 args:
   - "--conditions"
