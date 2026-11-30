@@ -1,0 +1,31 @@
+name: steering_plddt_pilot
+version: 1
+description: Pilot pLDDT steering matrix with 10 sequences per condition.
+conditions:
+  - name: baseline
+    direction: none
+  - name: true_0.1
+    direction: "true"
+    layer: 24
+    alpha: 0.1
+  - name: true_0.3
+    direction: "true"
+    layer: 24
+    alpha: 0.3
+  - name: true_0.5
+    direction: "true"
+    layer: 24
+    alpha: 0.5
+  - name: true_neg_0.3
+    direction: negative
+    layer: 24
+    alpha: 0.3
+  - name: random_dir
+    direction: random
+    layer: 24
+    alpha: 0.3
+  - name: random_neurons
+    direction: random_neurons
+    layer: 24
+    alpha: 0.3
+    n_neurons: 25
