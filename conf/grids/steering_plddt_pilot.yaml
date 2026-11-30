@@ -1,0 +1,8 @@
+# Pilot pLDDT design: three seeds, one runner invocation each.
+runs:
+  - experiment: steering_plddt_pilot
+    args: ["--seed", "0"]
+  - experiment: steering_plddt_pilot
+    args: ["--seed", "1"]
+  - experiment: steering_plddt_pilot
+    args: ["--seed", "2"]

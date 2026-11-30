@@ -41,6 +41,19 @@ Models live in `conf/model/*.yaml` (ESM-2, ESMC, ProtGPT2, ProGen2). There are 3
 
 Protein LMs only for now; DNA support is in progress.
 
+### Steering designs
+
+The steering experiment ships with reusable condition matrices:
+
+```bash
+biointerp run steering_plddt_pilot --set seed=0
+biointerp grid conf/grids/steering_plddt_pilot.yaml
+```
+
+`conf/steering/plddt_pilot.yaml` holds the condition matrix;
+`conf/experiment/steering_plddt_pilot.yaml` holds the run protocol. Edit either to swap
+models or change doses.
+
 ## Carbon-X environment
 
 Carbon-X requires `transformers>=5` and is therefore kept out of the main lock
